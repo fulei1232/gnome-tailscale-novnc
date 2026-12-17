@@ -1,0 +1,15 @@
+[Unit]
+Description=Isolated background virtual desktop (TigerVNC privacy session)
+After=network.target
+
+[Service]
+Type=simple
+Environment=VIRTUAL_DISPLAY=__VIRTUAL_DISPLAY__
+Environment=VIRTUAL_VNC_PORT=__VIRTUAL_VNC_PORT__
+Environment=VIRTUAL_GEOMETRY=__VIRTUAL_GEOMETRY__
+ExecStart=__INSTALL_DIR__/run-virtual-desktop.sh
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

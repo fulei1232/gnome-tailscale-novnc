@@ -3,7 +3,8 @@ set -euo pipefail
 
 INSTALL_DIR="${INSTALL_DIR:-$HOME/remote-desktop}"
 TS_HTTPS_PORT="${TS_HTTPS_PORT:-10443}"
-SERVICE_NAME="remote-desktop-novnc.service"
+NOVNC_SERVICE="remote-desktop-novnc.service"
+VIRTUAL_SERVICE="remote-desktop-virtual.service"
 PURGE=0
 SKIP_TAILSCALE=0
 
@@ -11,7 +12,7 @@ usage() {
   cat <<EOF
 Usage: ./uninstall.sh [OPTIONS]
 
-Stop and remove the noVNC systemd user service and Tailscale Serve proxy.
+Stop and remove the noVNC & virtual desktop systemd user services and Tailscale Serve proxy.
 
 Options:
   --install-dir DIR    Install directory to remove with --purge (default: \$HOME/remote-desktop)
@@ -33,12 +34,19 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-unit_path="$HOME/.config/systemd/user/$SERVICE_NAME"
-if systemctl --user list-unit-files "$SERVICE_NAME" >/dev/null 2>&1; then
-  systemctl --user disable --now "$SERVICE_NAME" || true
-fi
-if [[ -f "$unit_path" ]]; then
-  rm -f "$unit_path"
+unit_dir="$HOME/.config/systemd/user"
+removed_any=0
+for svc in "$NOVNC_SERVICE" "$VIRTUAL_SERVICE"; do
+  if systemctl --user list-unit-files "$svc" >/dev/null 2>&1; then
+    systemctl --user disable --now "$svc" || true
+  fi
+  if [[ -f "$unit_dir/$svc" ]]; then
+    rm -f "$unit_dir/$svc"
+    removed_any=1
+  fi
+done
+
+if [[ $removed_any -eq 1 ]]; then
   systemctl --user daemon-reload
 fi
 
@@ -56,5 +64,5 @@ if [[ $PURGE -eq 1 ]]; then
   fi
 fi
 
-echo "Uninstalled $SERVICE_NAME."
+echo "Uninstalled remote-desktop services."
 echo "Note: GNOME Remote Desktop VNC was left unchanged. To disable it, run: grdctl vnc disable"

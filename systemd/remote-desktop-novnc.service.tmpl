@@ -1,11 +1,11 @@
 [Unit]
-Description=noVNC websockify proxy for GNOME Remote Desktop
+Description=noVNC websockify proxy for GNOME Remote Desktop (physical + virtual)
 After=gnome-remote-desktop.service network.target
 Wants=gnome-remote-desktop.service
 
 [Service]
 Type=simple
-ExecStart=__INSTALL_DIR__/venv/bin/websockify --web __INSTALL_DIR__ 127.0.0.1:__NOVNC_PORT__ 127.0.0.1:__VNC_PORT__
+ExecStart=__INSTALL_DIR__/venv/bin/websockify --web __INSTALL_DIR__ --token-plugin TokenFile --token-source __INSTALL_DIR__/tokens.conf 127.0.0.1:__NOVNC_PORT__
 Restart=on-failure
 RestartSec=3
 

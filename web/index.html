@@ -16,32 +16,42 @@
     body { display: flex; flex-direction: column; }
 
     .topbar {
-      height: 44px;
-      padding: 0 14px;
+      min-height: 44px;
+      padding: 6px 12px;
       background: #161d2b;
       border-bottom: 1px solid #263147;
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-shrink: 0;
       user-select: none;
       overflow-x: auto;
     }
     .title {
       font-weight: 600;
-      font-size: 14px;
-      margin-right: 6px;
+      font-size: 13px;
+      margin-right: 4px;
       color: #f0f6fc;
       white-space: nowrap;
     }
+    .group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding-left: 6px;
+      margin-left: 2px;
+      border-left: 1px solid #263147;
+    }
+    .group.hidden { display: none; }
     .btn {
-      padding: 5px 12px;
+      padding: 4px 10px;
       border-radius: 6px;
       border: 1px solid #303d55;
       background: #232d40;
       color: #dce4f0;
       cursor: pointer;
-      font-size: 13px;
+      font-size: 12px;
+      line-height: 1.4;
       transition: background 0.15s, border-color 0.15s;
       white-space: nowrap;
     }
@@ -51,25 +61,62 @@
       border-color: #3b82f6;
       color: #fff;
     }
-    .spacer { flex: 1; }
-    .hint {
-      font-size: 12px;
-      color: #7d8da6;
-      white-space: nowrap;
+    .btn.privacy.active {
+      background: #7c3aed;
+      border-color: #8b5cf6;
+      color: #fff;
     }
+    .spacer { flex: 1; }
+    .status {
+      font-size: 12px;
+      color: #8b9bb4;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #64748b;
+    }
+    .dot.ok { background: #22c55e; }
+    .dot.warn { background: #f59e0b; }
+    .dot.err { background: #ef4444; }
 
     .stage {
       position: relative;
       flex: 1;
       background: #0b0f17;
+      overflow: hidden;
     }
-    iframe {
+    #vnc-container {
       width: 100%;
       height: 100%;
-      border: 0;
-      display: block;
-      background: #000;
     }
+
+    .banner {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      max-width: 460px;
+      width: calc(100% - 32px);
+      background: rgba(22, 29, 43, 0.94);
+      border: 1px solid #2b3852;
+      border-radius: 10px;
+      padding: 18px 20px;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+      z-index: 20;
+    }
+    .banner.open { display: flex; }
+    .banner h3 { font-size: 15px; color: #f0f6fc; }
+    .banner p { font-size: 13px; color: #9fb0c8; line-height: 1.5; }
+    .banner-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
 
     .modal-backdrop {
       position: fixed;
@@ -83,7 +130,7 @@
     }
     .modal-backdrop.open { display: flex; }
     .modal {
-      width: 340px;
+      width: 360px;
       max-width: calc(100vw - 32px);
       background: #182030;
       border: 1px solid #2b3852;
@@ -101,7 +148,15 @@
       font-size: 12px;
       color: #8b9bb4;
       margin-bottom: 12px;
+      line-height: 1.45;
     }
+    .modal .err-msg {
+      font-size: 12px;
+      color: #f87171;
+      margin-bottom: 10px;
+      display: none;
+    }
+    .modal .err-msg.open { display: block; }
     .modal input {
       width: 100%;
       padding: 9px 11px;
@@ -123,24 +178,47 @@
 </head>
 <body>
   <div class="topbar">
-    <span class="title">GNOME Remote Desktop</span>
-    <button class="btn active" data-resize="scale">Fit Screen</button>
-    <button class="btn" data-resize="off">1:1 Native</button>
-    <button class="btn" id="btn-reconnect">Reconnect</button>
-    <button class="btn" id="btn-fullscreen">Fullscreen</button>
-    <button class="btn" id="btn-reset-pwd">Change Password</button>
+    <span class="title">Remote Desktop</span>
+
+    <div class="group" id="session-group">
+      <button class="btn active" data-session="physical" title="Live GNOME desktop (shared with physical monitors)">Physical</button>
+      <button class="btn privacy" data-session="virtual" title="Isolated background virtual desktop (hidden from physical monitors)">Privacy Virtual</button>
+    </div>
+
+    <div class="group hidden" id="monitor-group"></div>
+
+    <div class="group">
+      <button class="btn active" data-resize="scale">Fit</button>
+      <button class="btn" data-resize="off">1:1</button>
+    </div>
+
+    <div class="group">
+      <button class="btn" id="btn-reconnect">Reconnect</button>
+      <button class="btn" id="btn-fullscreen">Fullscreen</button>
+      <button class="btn" id="btn-reset-pwd">Password</button>
+    </div>
+
     <div class="spacer"></div>
-    <span class="hint">Wayland · noVNC</span>
+    <span class="status"><span class="dot" id="status-dot"></span><span id="status-text">Idle</span></span>
   </div>
 
-  <div class="stage">
-    <iframe id="vnc-frame" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
+  <div class="stage" id="stage">
+    <div id="vnc-container"></div>
+    <div class="banner" id="banner">
+      <h3 id="banner-title">Disconnected</h3>
+      <p id="banner-msg"></p>
+      <div class="banner-actions">
+        <button class="btn" id="banner-pwd">Change Password</button>
+        <button class="btn active" id="banner-retry">Reconnect</button>
+      </div>
+    </div>
   </div>
 
   <div class="modal-backdrop" id="pwd-modal">
     <form class="modal" id="pwd-form">
-      <h2>Enter VNC Password</h2>
-      <p>GNOME Remote Desktop VNC password (standard VNC uses up to 8 characters).</p>
+      <h2 id="pwd-title">Enter VNC Password</h2>
+      <p id="pwd-desc">GNOME Remote Desktop VNC password (standard VNC uses up to 8 characters).</p>
+      <div class="err-msg" id="pwd-err"></div>
       <input id="pwd-input" type="password" autocomplete="current-password" placeholder="VNC password" required />
       <div class="modal-actions">
         <button type="button" class="btn" id="pwd-cancel">Cancel</button>
@@ -149,32 +227,179 @@
     </form>
   </div>
 
-  <script>
-    const frame = document.getElementById('vnc-frame');
+  <script type="module">
+    import RFB from './novnc/core/rfb.js';
+
+    const stage = document.getElementById('stage');
+    const container = document.getElementById('vnc-container');
+    const monitorGroup = document.getElementById('monitor-group');
+    const sessionButtons = document.querySelectorAll('[data-session]');
     const resizeButtons = document.querySelectorAll('[data-resize]');
+    const statusDot = document.getElementById('status-dot');
+    const statusText = document.getElementById('status-text');
+    const banner = document.getElementById('banner');
+    const bannerTitle = document.getElementById('banner-title');
+    const bannerMsg = document.getElementById('banner-msg');
+
     const modal = document.getElementById('pwd-modal');
     const pwdForm = document.getElementById('pwd-form');
+    const pwdTitle = document.getElementById('pwd-title');
+    const pwdDesc = document.getElementById('pwd-desc');
+    const pwdErr = document.getElementById('pwd-err');
     const pwdInput = document.getElementById('pwd-input');
     const pwdCancel = document.getElementById('pwd-cancel');
 
-    const STORAGE_KEY = 'gnome_novnc_pwd';
-    let resizeMode = 'scale';
+    let rfb = null;
+    let sessionMode = 'physical'; // 'physical' | 'virtual'
+    let resizeMode = 'scale';     // 'scale' | 'off'
+    let activeMonitor = 'all';    // 'all' | index string ('0', '1', ...)
+    let loadedMonitors = [];
+    let resolvedMonitors = [];
+    let intentionalDisconnect = false;
+    let lastSecurityError = '';
 
-    function setActiveResize(mode) {
-      resizeMode = mode;
-      resizeButtons.forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.resize === mode);
-      });
+    function storageKey(mode) {
+      return `gnome_novnc_pwd_${mode}`;
     }
 
-    function connectWithPassword(pwd) {
-      const wsPath = encodeURIComponent('websockify');
-      const query = `path=${wsPath}&autoconnect=true&resize=${encodeURIComponent(resizeMode)}&t=${Date.now()}`;
-      const hash = pwd ? `#password=${encodeURIComponent(pwd)}` : '';
-      frame.src = `/novnc/vnc.html?${query}${hash}`;
+    function setStatus(text, state = '') {
+      statusText.textContent = text;
+      statusDot.className = 'dot' + (state ? ` ${state}` : '');
     }
 
-    function openPasswordModal() {
+    function showBanner(title, msg) {
+      bannerTitle.textContent = title;
+      bannerMsg.textContent = msg;
+      banner.classList.add('open');
+    }
+
+    function hideBanner() {
+      banner.classList.remove('open');
+    }
+
+    async function loadMonitors() {
+      try {
+        const res = await fetch(`./monitors.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.monitors)) {
+          loadedMonitors = data.monitors.filter(m => m.w > 0 && m.h > 0);
+        }
+      } catch (_) {
+        // Optional file; fallback auto-split handles wide dual-monitor framebuffers.
+      }
+    }
+
+    function resolveMonitorsForFramebuffer(fbW, fbH) {
+      if (sessionMode !== 'physical' || fbW <= 0 || fbH <= 0) return [];
+      if (loadedMonitors.length >= 2) {
+        const fits = loadedMonitors.every(m => m.x >= 0 && m.y >= 0 && m.x + m.w <= fbW + 4 && m.y + m.h <= fbH + 4);
+        if (fits) {
+          return loadedMonitors.map((m, idx) => ({
+            label: m.name ? `Screen ${idx + 1} (${m.name})` : `Screen ${idx + 1}`,
+            x: m.x,
+            y: m.y,
+            w: Math.min(m.w, fbW - m.x),
+            h: Math.min(m.h, fbH - m.y),
+          }));
+        }
+      }
+      // Fallback: auto-split ultra-wide dual-monitor framebuffer into Left / Right halves
+      if (fbW / fbH >= 2.4) {
+        const half = Math.floor(fbW / 2);
+        return [
+          { label: 'Left', x: 0, y: 0, w: half, h: fbH },
+          { label: 'Right', x: half, y: 0, w: fbW - half, h: fbH },
+        ];
+      }
+      return [];
+    }
+
+    function renderMonitorButtons() {
+      monitorGroup.innerHTML = '';
+      if (sessionMode !== 'physical' || resolvedMonitors.length < 2) {
+        monitorGroup.classList.add('hidden');
+        activeMonitor = 'all';
+        return;
+      }
+
+      const items = [
+        { id: 'all', label: 'All' },
+        ...resolvedMonitors.map((m, idx) => ({ id: String(idx), label: m.label })),
+      ];
+
+      if (!items.some(i => i.id === activeMonitor)) {
+        activeMonitor = 'all';
+      }
+
+      for (const item of items) {
+        const btn = document.createElement('button');
+        btn.className = 'btn' + (activeMonitor === item.id ? ' active' : '');
+        btn.textContent = item.label;
+        btn.dataset.monitor = item.id;
+        btn.addEventListener('click', () => {
+          activeMonitor = item.id;
+          monitorGroup.querySelectorAll('button').forEach(b => {
+            b.classList.toggle('active', b.dataset.monitor === activeMonitor);
+          });
+          applyView();
+        });
+        monitorGroup.appendChild(btn);
+      }
+      monitorGroup.classList.remove('hidden');
+    }
+
+    function getActiveRect(fbW, fbH) {
+      if (sessionMode === 'physical' && activeMonitor !== 'all') {
+        const m = resolvedMonitors[Number(activeMonitor)];
+        if (m) return { clipped: true, x: m.x, y: m.y, w: m.w, h: m.h };
+      }
+      return { clipped: false, x: 0, y: 0, w: fbW, h: fbH };
+    }
+
+    function applyView() {
+      if (!rfb || !rfb._display || !rfb._display.width) return;
+      const d = rfb._display;
+      const fbW = d.width;
+      const fbH = d.height;
+      const rect = getActiveRect(fbW, fbH);
+
+      if (rect.clipped) {
+        d._clipViewport = true;
+        // Reset offset to (0,0) before resizing viewport so clamping never blocks mixed-size monitors.
+        d.viewportChangePos(-d._viewportLoc.x, -d._viewportLoc.y);
+        d.viewportChangeSize(rect.w, rect.h);
+        d.viewportChangePos(rect.x - d._viewportLoc.x, rect.y - d._viewportLoc.y);
+      } else {
+        d._clipViewport = false;
+        d.viewportChangeSize(fbW, fbH);
+        d.viewportChangePos(0, 0);
+      }
+
+      d._damage(d._viewportLoc.x, d._viewportLoc.y, d._viewportLoc.w, d._viewportLoc.h);
+      d.flip();
+
+      if (resizeMode === 'scale') {
+        d.autoscale(stage.clientWidth, stage.clientHeight);
+      } else {
+        d.scale = 1.0;
+      }
+    }
+
+    function openPasswordModal(errorText = '') {
+      pwdTitle.textContent = sessionMode === 'virtual'
+        ? 'Privacy Virtual Desktop Password'
+        : 'Physical Desktop VNC Password';
+      pwdDesc.textContent = sessionMode === 'virtual'
+        ? 'Enter your TigerVNC password (~/.vnc/passwd) for the isolated virtual desktop.'
+        : 'Enter your GNOME Remote Desktop VNC password (standard VNC uses up to 8 characters).';
+      if (errorText) {
+        pwdErr.textContent = errorText;
+        pwdErr.classList.add('open');
+      } else {
+        pwdErr.textContent = '';
+        pwdErr.classList.remove('open');
+      }
       pwdInput.value = '';
       modal.classList.add('open');
       setTimeout(() => pwdInput.focus(), 20);
@@ -184,8 +409,105 @@
       modal.classList.remove('open');
     }
 
+    function disconnectCurrent() {
+      if (rfb) {
+        intentionalDisconnect = true;
+        try { rfb.disconnect(); } catch (_) {}
+        rfb = null;
+      }
+      container.innerHTML = '';
+    }
+
+    function connectWithPassword(pwd) {
+      disconnectCurrent();
+      hideBanner();
+      lastSecurityError = '';
+      intentionalDisconnect = false;
+
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${proto}//${location.host}/websockify?token=${encodeURIComponent(sessionMode)}`;
+
+      setStatus(`Connecting (${sessionMode})...`, 'warn');
+
+      const client = new RFB(container, wsUrl, {
+        credentials: { password: pwd },
+        shared: true,
+      });
+      rfb = client;
+
+      // Let applyView() own viewport clipping and scaling so monitor crop persists across resizes.
+      client.scaleViewport = false;
+      client.clipViewport = false;
+      client.resizeSession = (sessionMode === 'virtual');
+      client.background = '#0b0f17';
+
+      const origResize = client._resize.bind(client);
+      client._resize = (w, h) => {
+        origResize(w, h);
+        resolvedMonitors = resolveMonitorsForFramebuffer(w, h);
+        renderMonitorButtons();
+        applyView();
+      };
+      client._updateClip = () => {};
+      client._updateScale = () => applyView();
+
+      client.addEventListener('connect', () => {
+        if (rfb !== client) return;
+        const label = sessionMode === 'virtual' ? 'Privacy Virtual' : 'Physical';
+        setStatus(`Connected · ${label}`, 'ok');
+        applyView();
+        client.focus();
+      });
+
+      client.addEventListener('credentialsrequired', () => {
+        if (rfb !== client) return;
+        sessionStorage.removeItem(storageKey(sessionMode));
+        openPasswordModal('VNC password is required.');
+      });
+
+      client.addEventListener('securityfailure', (e) => {
+        if (rfb !== client) return;
+        lastSecurityError = e.detail?.reason || 'Authentication failed';
+        sessionStorage.removeItem(storageKey(sessionMode));
+      });
+
+      client.addEventListener('clipboard', (e) => {
+        if (e.detail?.text) {
+          navigator.clipboard?.writeText(e.detail.text).catch(() => {});
+        }
+      });
+
+      client.addEventListener('disconnect', (e) => {
+        if (rfb !== client) return;
+        rfb = null;
+        if (intentionalDisconnect) return;
+
+        if (lastSecurityError) {
+          setStatus('Auth failed', 'err');
+          openPasswordModal(`Rejected: ${lastSecurityError}`);
+          return;
+        }
+
+        const clean = e.detail?.clean;
+        setStatus('Disconnected', 'err');
+        if (sessionMode === 'virtual') {
+          showBanner(
+            'Could not connect to Privacy Virtual Desktop',
+            'Make sure remote-desktop-virtual.service is installed and running on 127.0.0.1:5901 (see README for --with-virtual setup).'
+          );
+        } else if (!clean) {
+          showBanner(
+            'Connection failed',
+            'GNOME Remote Desktop allows only 1 active VNC session at a time. Close any other open remote desktop tab, or restart gnome-remote-desktop.'
+          );
+        } else {
+          showBanner('Disconnected', 'The remote desktop session closed.');
+        }
+      });
+    }
+
     function ensureConnect() {
-      const saved = sessionStorage.getItem(STORAGE_KEY);
+      const saved = sessionStorage.getItem(storageKey(sessionMode));
       if (saved) {
         connectWithPassword(saved);
       } else {
@@ -193,32 +515,45 @@
       }
     }
 
-    pwdForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const pwd = pwdInput.value;
-      if (!pwd) return;
-      sessionStorage.setItem(STORAGE_KEY, pwd);
-      closePasswordModal();
-      connectWithPassword(pwd);
-    });
-
-    pwdCancel.addEventListener('click', () => {
-      closePasswordModal();
-    });
-
-    resizeButtons.forEach(btn => {
+    sessionButtons.forEach(btn => {
       btn.addEventListener('click', () => {
-        setActiveResize(btn.dataset.resize);
+        const nextMode = btn.dataset.session;
+        if (nextMode === sessionMode && rfb) return;
+        sessionMode = nextMode;
+        sessionButtons.forEach(b => b.classList.toggle('active', b.dataset.session === sessionMode));
+        resolvedMonitors = [];
+        renderMonitorButtons();
         ensureConnect();
       });
     });
 
-    document.getElementById('btn-reconnect').addEventListener('click', () => {
-      ensureConnect();
+    resizeButtons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        resizeMode = btn.dataset.resize;
+        resizeButtons.forEach(b => b.classList.toggle('active', b.dataset.resize === resizeMode));
+        applyView();
+      });
     });
 
+    pwdForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const pwd = pwdInput.value;
+      if (!pwd) return;
+      sessionStorage.setItem(storageKey(sessionMode), pwd);
+      closePasswordModal();
+      connectWithPassword(pwd);
+    });
+
+    pwdCancel.addEventListener('click', () => closePasswordModal());
+    document.getElementById('btn-reconnect').addEventListener('click', () => ensureConnect());
+    document.getElementById('banner-retry').addEventListener('click', () => ensureConnect());
     document.getElementById('btn-reset-pwd').addEventListener('click', () => {
-      sessionStorage.removeItem(STORAGE_KEY);
+      sessionStorage.removeItem(storageKey(sessionMode));
+      openPasswordModal();
+    });
+    document.getElementById('banner-pwd').addEventListener('click', () => {
+      sessionStorage.removeItem(storageKey(sessionMode));
+      hideBanner();
       openPasswordModal();
     });
 
@@ -230,6 +565,16 @@
       }
     });
 
+    window.addEventListener('resize', () => applyView());
+    document.addEventListener('fullscreenchange', () => setTimeout(applyView, 50));
+    window.addEventListener('paste', (e) => {
+      const text = e.clipboardData?.getData('text/plain');
+      if (rfb && text && document.activeElement !== pwdInput) {
+        rfb.clipboardPasteFrom(text);
+      }
+    });
+
+    await loadMonitors();
     ensureConnect();
   </script>
 </body>

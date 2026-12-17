@@ -7,9 +7,15 @@ INSTALL_DIR="${INSTALL_DIR:-$HOME/remote-desktop}"
 NOVNC_VERSION="${NOVNC_VERSION:-1.5.0}"
 NOVNC_PORT="${NOVNC_PORT:-6080}"
 VNC_PORT="${VNC_PORT:-5900}"
+VIRTUAL_DISPLAY="${VIRTUAL_DISPLAY:-1}"
+VIRTUAL_VNC_PORT="${VIRTUAL_VNC_PORT:-5901}"
+VIRTUAL_GEOMETRY="${VIRTUAL_GEOMETRY:-1920x1080}"
 TS_HTTPS_PORT="${TS_HTTPS_PORT:-10443}"
-SERVICE_NAME="remote-desktop-novnc.service"
 
+NOVNC_SERVICE="remote-desktop-novnc.service"
+VIRTUAL_SERVICE="remote-desktop-virtual.service"
+
+WITH_VIRTUAL=0
 SKIP_GRD=0
 SKIP_TAILSCALE=0
 
@@ -17,17 +23,22 @@ usage() {
   cat <<EOF
 Usage: ./install.sh [OPTIONS]
 
-Install GNOME Remote Desktop + noVNC (websockify) + Tailscale Serve.
+Install GNOME Remote Desktop + noVNC (websockify) + Tailscale Serve,
+with multi-monitor single-screen cropping and optional isolated virtual desktop.
 
 Options:
-  --install-dir DIR      Target directory (default: \$HOME/remote-desktop)
-  --novnc-version VER    noVNC release version (default: 1.5.0)
-  --novnc-port PORT      Local websockify port (default: 6080)
-  --vnc-port PORT        Local GNOME VNC port (default: 5900)
-  --https-port PORT      Tailscale Serve HTTPS port (default: 10443)
-  --skip-grd             Skip grdctl VNC configuration
-  --skip-tailscale       Skip tailscale serve configuration
-  -h, --help             Show this help message
+  --install-dir DIR        Target directory (default: \$HOME/remote-desktop)
+  --novnc-version VER      noVNC release version (default: 1.5.0)
+  --novnc-port PORT        Local websockify port (default: 6080)
+  --vnc-port PORT          Local GNOME VNC port (default: 5900)
+  --https-port PORT        Tailscale Serve HTTPS port (default: 10443)
+  --with-virtual           Enable isolated background virtual desktop (TigerVNC)
+  --virtual-display NUM    X display number for virtual desktop (default: 1)
+  --virtual-port PORT      Local VNC port for virtual desktop (default: 5901)
+  --virtual-geometry WxH   Initial resolution for virtual desktop (default: 1920x1080)
+  --skip-grd               Skip grdctl VNC configuration
+  --skip-tailscale         Skip tailscale serve configuration
+  -h, --help               Show this help message
 EOF
 }
 
@@ -38,6 +49,10 @@ while [[ $# -gt 0 ]]; do
     --novnc-port) NOVNC_PORT="$2"; shift 2 ;;
     --vnc-port) VNC_PORT="$2"; shift 2 ;;
     --https-port) TS_HTTPS_PORT="$2"; shift 2 ;;
+    --with-virtual) WITH_VIRTUAL=1; shift ;;
+    --virtual-display) VIRTUAL_DISPLAY="$2"; shift 2 ;;
+    --virtual-port) VIRTUAL_VNC_PORT="$2"; shift 2 ;;
+    --virtual-geometry) VIRTUAL_GEOMETRY="$2"; shift 2 ;;
     --skip-grd) SKIP_GRD=1; shift ;;
     --skip-tailscale) SKIP_TAILSCALE=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -61,6 +76,18 @@ require_cmd systemctl
 
 mkdir -p "$INSTALL_DIR"
 cp "$REPO_DIR/web/index.html" "$INSTALL_DIR/index.html"
+cp "$REPO_DIR/scripts/export-monitors.py" "$INSTALL_DIR/export-monitors.py"
+cp "$REPO_DIR/scripts/run-virtual-desktop.sh" "$INSTALL_DIR/run-virtual-desktop.sh"
+chmod +x "$INSTALL_DIR/export-monitors.py" "$INSTALL_DIR/run-virtual-desktop.sh"
+
+# Write websockify token routing table (physical GNOME VNC + privacy virtual VNC)
+cat > "$INSTALL_DIR/tokens.conf" <<EOF
+physical: 127.0.0.1:${VNC_PORT}
+virtual: 127.0.0.1:${VIRTUAL_VNC_PORT}
+EOF
+
+# Export current monitor layout for frontend single-screen cropping
+python3 "$INSTALL_DIR/export-monitors.py" "$INSTALL_DIR/monitors.json" || true
 
 if [[ ! -f "$INSTALL_DIR/novnc/vnc.html" ]]; then
   echo "Downloading noVNC v${NOVNC_VERSION}..."
@@ -112,18 +139,52 @@ if [[ $SKIP_GRD -eq 0 ]]; then
   systemctl --user enable --now gnome-remote-desktop.service
 fi
 
-echo "Installing systemd user service: $SERVICE_NAME..."
 unit_dir="$HOME/.config/systemd/user"
 mkdir -p "$unit_dir"
+
+echo "Installing systemd user service: $NOVNC_SERVICE..."
 sed \
   -e "s|__INSTALL_DIR__|${INSTALL_DIR}|g" \
   -e "s|__NOVNC_PORT__|${NOVNC_PORT}|g" \
-  -e "s|__VNC_PORT__|${VNC_PORT}|g" \
-  "$REPO_DIR/systemd/remote-desktop-novnc.service.tmpl" > "$unit_dir/$SERVICE_NAME"
+  "$REPO_DIR/systemd/remote-desktop-novnc.service.tmpl" > "$unit_dir/$NOVNC_SERVICE"
+
+if [[ $WITH_VIRTUAL -eq 1 ]]; then
+  if ! command -v Xtigervnc >/dev/null 2>&1; then
+    echo "Error: --with-virtual requires Xtigervnc and a lightweight desktop (e.g. xfce4 or openbox)." >&2
+    echo "Install them first on Ubuntu/Debian:" >&2
+    echo "  sudo apt update && sudo apt install -y tigervnc-standalone-server tigervnc-common xfce4 dbus-x11" >&2
+    exit 1
+  fi
+
+  if [[ ! -f "$HOME/.vnc/passwd" ]]; then
+    mkdir -p "$HOME/.vnc"
+    chmod 700 "$HOME/.vnc"
+    if [[ -t 0 ]] && command -v vncpasswd >/dev/null 2>&1; then
+      echo "Set password for the isolated Privacy Virtual Desktop (~/.vnc/passwd):"
+      vncpasswd
+    else
+      echo "Error: $HOME/.vnc/passwd not found. Run 'vncpasswd' first." >&2
+      exit 1
+    fi
+  fi
+
+  echo "Installing systemd user service: $VIRTUAL_SERVICE..."
+  sed \
+    -e "s|__INSTALL_DIR__|${INSTALL_DIR}|g" \
+    -e "s|__VIRTUAL_DISPLAY__|${VIRTUAL_DISPLAY}|g" \
+    -e "s|__VIRTUAL_VNC_PORT__|${VIRTUAL_VNC_PORT}|g" \
+    -e "s|__VIRTUAL_GEOMETRY__|${VIRTUAL_GEOMETRY}|g" \
+    "$REPO_DIR/systemd/remote-desktop-virtual.service.tmpl" > "$unit_dir/$VIRTUAL_SERVICE"
+fi
 
 systemctl --user daemon-reload
-systemctl --user enable --now "$SERVICE_NAME"
-systemctl --user restart "$SERVICE_NAME"
+systemctl --user enable --now "$NOVNC_SERVICE"
+systemctl --user restart "$NOVNC_SERVICE"
+
+if [[ $WITH_VIRTUAL -eq 1 ]]; then
+  systemctl --user enable --now "$VIRTUAL_SERVICE"
+  systemctl --user restart "$VIRTUAL_SERVICE"
+fi
 
 if [[ $SKIP_TAILSCALE -eq 0 ]]; then
   echo "Configuring Tailscale Serve on HTTPS port ${TS_HTTPS_PORT}..."
